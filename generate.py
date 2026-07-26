@@ -100,46 +100,40 @@ def page_wrapper(title, content, is_private=False, css_path="css/style.css"):
 # Sanitize for Public
 # =============================================================================
 
-SENSITIVE_PATTERNS = [
-    "REDACTED-PASSWORD", "REDACTED-PASSWORD", "REDACTED-PASSWORD", "REDACTED-USER",
-    "REDACTED-PASSWORD", "REDACTED-PASSWORD", "REDACTED-SNMP-COMMUNITY",
-    "REDACTED-KEY",
-    "REDACTED-DIRECTCONNECT",
-    "user@example.com",
-    "xx:xx:xx:xx:xx:xx", "xx:xx:xx:xx:xx:xx",
-    "xx:xx:xx:xx:xx:xx", "xx:xx:xx:xx:xx:xx", "xx:xx:xx:xx:xx:xx",
-    "xx:xx:xx:xx:xx:xx", "xx:xx:xx:xx:xx:xx",
-    "xx:xx:xx:xx:xx:xx", "xx:xx:xx:xx:xx:xx",
-    "xx:xx:xx:xx:xx:xx", "xx:xx:xx:xx:xx:xx", "xx:xx:xx:xx:xx:xx",
-]
-
-def sanitize_public(text):
-    """Remove all sensitive data from public documentation."""
-    replacements = {
-        "REDACTED-PASSWORD": "••••••••",
-        "REDACTED-PASSWORD": "••••••••",
-        "REDACTED-PASSWORD": "••••••••",
-        "REDACTED-USER": "admin-user",
-        "REDACTED-PASSWORD": "••••••••",
-        "REDACTED-PASSWORD": "••••••••",
-        "REDACTED-SNMP-COMMUNITY": "••••••••",
-        "REDACTED-KEY": "••••-••••-••••-••••",
-        "REDACTED-DIRECTCONNECT": "••••••••.id.ui.direct",
-        "user@example.com": "user@example.com",
-        "192.168.178.1": "192.168.x.1",
-        "192.168.178.108": "192.168.x.108",
-        "192.168.178.250": "192.168.x.250",
-        "192.168.178.154": "192.168.x.154",
-        "192.168.178.165": "192.168.x.165",
-        "192.168.178.191": "192.168.x.191",
-        "192.168.178.174": "192.168.x.174",
-        "192.168.1.8": "192.168.y.8",
-        "192.168.1.20": "192.168.y.20",
+def build_sensitive_patterns(cfg):
+    """Build the redact-list for public docs from cfg (gitignored) - never hardcode real secrets here."""
+    d = cfg["devices"]
+    patterns = {
+        d["ckplus"]["ssh_pass"]: "••••••••",
+        d["ckplus"]["ha_pass"]: "••••••••",
+        d["usg"]["ssh_pass"]: "••••••••",
+        d["usg"]["ssh_user"]: "admin-user",
+        cfg["network"]["ssids"]["Bad!Bad"]["password"]: "••••••••",
+        cfg["network"]["ssids"]["Bad!IoT"].get("rescue_password", ""): "••••••••",
+        d["backbone"]["snmp_community"]: "••••••••",
+        cfg["backup"]["ha_encryption_key"]: "••••-••••-••••-••••",
+        d["ckplus"]["direct_connect"].split(".", 1)[0]: "••••••••.id.ui.direct",
+        cfg["external"]["admin_email"]: "user@example.com",
+        d["fritzbox"]["ip"]: "192.168.x.1",
+        d["usg"]["ip_wan"]: "192.168.x.250",
+        d["sophos"]["ip_wan"]: "192.168.x.154",
+        d["sw_keller"]["ip"]: "192.168.x.165",
+        d["backbone"]["ip"]: "192.168.x.191",
+        d["esxi"]["ip"]: "192.168.x.174",
+        d["nuc"]["ip_wifi"]: "192.168.x.108",
+        d["sw_az"]["ip"]: "192.168.y.8",
+        d["sw_az"]["ip_mgmt"]: "192.168.y.20",
     }
-    for pattern in SENSITIVE_PATTERNS:
-        if pattern not in replacements:
-            replacements[pattern] = "xx:xx:xx:xx:xx:xx" if ":" in pattern and len(pattern) == 17 else "••••••••"
-    for old, new in replacements.items():
+    patterns.pop("", None)  # drop entries for optional fields that were missing (e.g. no rescue_password)
+    for dev in d.values():
+        for mac_key in ("mac", "mac_lan", "mac_wan", "mac_wifi", "mac_eno1"):
+            if dev.get(mac_key):
+                patterns[dev[mac_key]] = "xx:xx:xx:xx:xx:xx"
+    return patterns
+
+def sanitize_public(text, cfg):
+    """Remove all sensitive data from public documentation."""
+    for old, new in build_sensitive_patterns(cfg).items():
         text = text.replace(old, new)
     return text
 
@@ -274,14 +268,16 @@ def gen_admin_guide(cfg, is_private=False):
     </ul>
 """
     if is_private:
-        content += """
+        ck = cfg["devices"]["ckplus"]
+        usg = cfg["devices"]["usg"]
+        content += f"""
     <div class="private-info">
         <h4>Credentials</h4>
         <table>
             <tr><th>Zugang</th><th>User</th><th>Passwort</th></tr>
-            <tr><td>CK+ SSH</td><td><code>root</code></td><td><code>REDACTED-PASSWORD</code></td></tr>
-            <tr><td>CK+ HA-Admin</td><td><code>icewifi-admin</code></td><td><code>REDACTED-PASSWORD</code></td></tr>
-            <tr><td>USG SSH</td><td><code>REDACTED-USER</code></td><td><code>REDACTED-PASSWORD</code></td></tr>
+            <tr><td>CK+ SSH</td><td><code>{ck["ssh_user"]}</code></td><td><code>{ck["ssh_pass"]}</code></td></tr>
+            <tr><td>CK+ HA-Admin</td><td><code>{ck["ha_user"]}</code></td><td><code>{ck["ha_pass"]}</code></td></tr>
+            <tr><td>USG SSH</td><td><code>{usg["ssh_user"]}</code></td><td><code>{usg["ssh_pass"]}</code></td></tr>
         </table>
         <p><strong>Hinweis:</strong> CK+ SSH funktioniert nur per <code>expect</code> (keyboard-interactive Auth).</p>
     </div>
@@ -393,7 +389,8 @@ def gen_user_guide(cfg, is_private=False):
         <p>Fuer Smart-Home-Geraete. Gleicher IP-Bereich wie Bad:INet, aber logisch getrennt.</p>
 """
     if is_private:
-        content += '        <p class="private-info"><strong>Rescue Passwort:</strong> <code>REDACTED-PASSWORD</code></p>\n'
+        rescue_pw = cfg["network"]["ssids"]["Bad!IoT"].get("rescue_password", "[siehe icewifi-config.json]")
+        content += f'        <p class="private-info"><strong>Rescue Passwort:</strong> <code>{rescue_pw}</code></p>\n'
     content += """
     </div>
 
@@ -404,7 +401,8 @@ def gen_user_guide(cfg, is_private=False):
         Ideal fuer anonymes Surfen. Kein Zugriff auf lokale Netzwerk-Ressourcen.</p>
 """
     if is_private:
-        content += '        <p class="private-info"><strong>Passwort:</strong> <code>REDACTED-PASSWORD</code></p>\n'
+        badbad_pw = cfg["network"]["ssids"]["Bad!Bad"]["password"]
+        content += f'        <p class="private-info"><strong>Passwort:</strong> <code>{badbad_pw}</code></p>\n'
     content += """
     </div>
 
@@ -699,29 +697,32 @@ def gen_quick_reference(cfg):
     <table>
         <tr><th>Geraet</th><th>IP</th><th>User</th><th>Passwort</th><th>Hinweis</th></tr>
 """
+    ck, usg, esxi = devices["ckplus"], devices["usg"], devices["esxi"]
     ssh_devices = [
-        ("CK+ Cloud Key", "10.10.10.10", "root", "REDACTED-PASSWORD", "Nur keyboard-interactive (expect)"),
-        ("USG 3P", "10.10.10.1", "REDACTED-USER", "REDACTED-PASSWORD", "Auto-generated"),
-        ("NUC-HA", "192.168.178.108", "root", "(SSH-Key)", "Ed25519"),
-        ("ESXi7", "192.168.178.174", "mpauli", "REDACTED-PASSWORD", "SSH"),
+        ("CK+ Cloud Key", ck["ip"], ck["ssh_user"], ck["ssh_pass"], "Nur keyboard-interactive (expect)"),
+        ("USG 3P", usg["ip_lan"], usg["ssh_user"], usg["ssh_pass"], "Auto-generated"),
+        ("NUC-HA", devices["nuc"]["ip_wifi"], "root", "(SSH-Key)", "Ed25519"),
+        ("ESXi7", esxi["ip"], esxi["ssh_user"], esxi["ssh_pass"], "SSH"),
     ]
     for name, ip, user, pw, note in ssh_devices:
         content += f'        <tr><td>{name}</td><td><code>{ip}</code></td><td><code>{user}</code></td><td><code>{pw}</code></td><td>{note}</td></tr>\n'
-    content += """    </table>
-</section>
-
+    content += "    </table>\n</section>\n"
+    bad_bad_pw = cfg["network"]["ssids"]["Bad!Bad"]["password"]
+    rescue_pw = cfg["network"]["ssids"]["Bad!IoT"].get("rescue_password", "[siehe icewifi-config.json]")
+    sw_az, sw_keller, backbone = devices["sw_az"], devices["sw_keller"], devices["backbone"]
+    content += f"""
 <section class="card card-private">
     <h3>Web-Interfaces</h3>
     <table>
         <tr><th>Service</th><th>URL</th><th>User</th><th>Passwort</th></tr>
-        <tr><td>UniFi Controller</td><td><a href="https://10.10.10.10" target="_blank">https://10.10.10.10</a></td><td>icewifi-admin</td><td><code>REDACTED-PASSWORD</code></td></tr>
-        <tr><td>UniFi (via Proxy)</td><td><a href="https://127.0.0.1:8443" target="_blank">https://127.0.0.1:8443</a></td><td>icewifi-admin</td><td><code>REDACTED-PASSWORD</code></td></tr>
-        <tr><td>Fritz!Box</td><td><a href="http://192.168.178.1" target="_blank">http://192.168.178.1</a></td><td>-</td><td>-</td></tr>
-        <tr><td>Sophos XG</td><td><a href="https://10.10.0.2:4444" target="_blank">https://10.10.0.2:4444</a></td><td>-</td><td>-</td></tr>
-        <tr><td>Home Assistant</td><td><a href="http://192.168.178.108:8123" target="_blank">http://192.168.178.108:8123</a></td><td>-</td><td>-</td></tr>
-        <tr><td>SW Keller</td><td><a href="http://192.168.178.165" target="_blank">http://192.168.178.165</a></td><td>admin</td><td>(leer)</td></tr>
-        <tr><td>CRS305 Backbone</td><td><a href="http://192.168.178.191" target="_blank">http://192.168.178.191</a></td><td>admin</td><td>-</td></tr>
-        <tr><td>ESXi7</td><td><a href="https://192.168.178.174" target="_blank">https://192.168.178.174</a></td><td>mpauli</td><td><code>REDACTED-PASSWORD</code></td></tr>
+        <tr><td>UniFi Controller</td><td><a href="{ck["web"]}" target="_blank">{ck["web"]}</a></td><td>{ck["ha_user"]}</td><td><code>{ck["ha_pass"]}</code></td></tr>
+        <tr><td>UniFi (via Proxy)</td><td><a href="https://127.0.0.1:8443" target="_blank">https://127.0.0.1:8443</a></td><td>{ck["ha_user"]}</td><td><code>{ck["ha_pass"]}</code></td></tr>
+        <tr><td>Fritz!Box</td><td><a href="{devices["fritzbox"]["web"]}" target="_blank">{devices["fritzbox"]["web"]}</a></td><td>-</td><td>-</td></tr>
+        <tr><td>Sophos XG</td><td><a href="{devices["sophos"]["web"]}" target="_blank">{devices["sophos"]["web"]}</a></td><td>-</td><td>-</td></tr>
+        <tr><td>Home Assistant</td><td><a href="http://{devices["nuc"]["ip_wifi"]}:8123" target="_blank">http://{devices["nuc"]["ip_wifi"]}:8123</a></td><td>-</td><td>-</td></tr>
+        <tr><td>SW Keller</td><td><a href="{sw_keller["web"]}" target="_blank">{sw_keller["web"]}</a></td><td>{sw_keller["api_user"]}</td><td>(leer)</td></tr>
+        <tr><td>CRS305 Backbone</td><td><a href="{backbone["web"]}" target="_blank">{backbone["web"]}</a></td><td>admin</td><td>-</td></tr>
+        <tr><td>ESXi7</td><td><a href="{esxi["web"]}" target="_blank">{esxi["web"]}</a></td><td>{esxi["ssh_user"]}</td><td><code>{esxi["ssh_pass"]}</code></td></tr>
     </table>
 </section>
 
@@ -729,8 +730,8 @@ def gen_quick_reference(cfg):
     <h3>WLAN Passwoerter</h3>
     <table>
         <tr><th>SSID</th><th>Passwort</th><th>VLAN</th></tr>
-        <tr><td>Bad!Bad</td><td><code>REDACTED-PASSWORD</code></td><td>13 (Tor)</td></tr>
-        <tr><td>Bad!IoT (Rescue)</td><td><code>REDACTED-PASSWORD</code></td><td>Default</td></tr>
+        <tr><td>Bad!Bad</td><td><code>{bad_bad_pw}</code></td><td>13 (Tor)</td></tr>
+        <tr><td>Bad!IoT (Rescue)</td><td><code>{rescue_pw}</code></td><td>Default</td></tr>
     </table>
 </section>
 
@@ -738,9 +739,9 @@ def gen_quick_reference(cfg):
     <h3>SNMP Communities</h3>
     <table>
         <tr><th>Geraet</th><th>IP</th><th>Community</th></tr>
-        <tr><td>SW Arbeitszimmer</td><td>192.168.1.20</td><td><code>public</code></td></tr>
-        <tr><td>SW Keller</td><td>192.168.178.165</td><td><code>public</code></td></tr>
-        <tr><td>CRS305 Backbone</td><td>192.168.178.191</td><td><code>REDACTED-SNMP-COMMUNITY</code></td></tr>
+        <tr><td>SW Arbeitszimmer</td><td>{sw_az["ip_mgmt"]}</td><td><code>{sw_az["snmp_community"]}</code></td></tr>
+        <tr><td>SW Keller</td><td>{sw_keller["ip"]}</td><td><code>{sw_keller["snmp_community"]}</code></td></tr>
+        <tr><td>CRS305 Backbone</td><td>{backbone["ip"]}</td><td><code>{backbone["snmp_community"]}</code></td></tr>
     </table>
 </section>
 
@@ -748,9 +749,9 @@ def gen_quick_reference(cfg):
     <h3>Sonstige Keys</h3>
     <table>
         <tr><th>Was</th><th>Wert</th></tr>
-        <tr><td>HA Backup Encryption</td><td><code>REDACTED-KEY</code></td></tr>
-        <tr><td>NUC SSH Public Key</td><td><code>ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdmD3pzyFM9M+CWpYmOhw9dqVSIQQc+11A+DtjLUcJ3 root@NUC-HA</code></td></tr>
-        <tr><td>CK+ Direct Connect</td><td><code>REDACTED-DIRECTCONNECT.id.ui.direct</code></td></tr>
+        <tr><td>HA Backup Encryption</td><td><code>{cfg["backup"]["ha_encryption_key"]}</code></td></tr>
+        <tr><td>NUC SSH Public Key</td><td><code>{devices["nuc"]["ssh_key"]}</code></td></tr>
+        <tr><td>CK+ Direct Connect</td><td><code>{ck["direct_connect"]}</code></td></tr>
     </table>
 </section>
 """
@@ -758,6 +759,10 @@ def gen_quick_reference(cfg):
 
 
 def gen_ssh_commands(cfg):
+    ck = cfg["devices"]["ckplus"]
+    usg = cfg["devices"]["usg"]
+    esxi = cfg["devices"]["esxi"]
+    sw_keller = cfg["devices"]["sw_keller"]
     content = """
 <h2>SSH Befehle</h2>
 
@@ -765,18 +770,18 @@ def gen_ssh_commands(cfg):
     <h3>CK+ Cloud Key (via Expect)</h3>
     <pre><code>expect -c '
   set timeout 30
-  spawn ssh -o StrictHostKeyChecking=no root@10.10.10.10
+  spawn ssh -o StrictHostKeyChecking=no root@__CK_IP__
   expect "Password:"
-  send "REDACTED-PASSWORD\\r"
+  send "__CK_PASS__\\r"
   interact
 '</code></pre>
-    <p><strong>Hinweis:</strong> Normaler <code>ssh root@10.10.10.10</code> funktioniert NICHT (keyboard-interactive only).</p>
+    <p><strong>Hinweis:</strong> Normaler <code>ssh root@__CK_IP__</code> funktioniert NICHT (keyboard-interactive only).</p>
 </section>
 
 <section class="card card-private">
     <h3>USG 3P</h3>
-    <pre><code>ssh REDACTED-USER@10.10.10.1
-# Passwort: REDACTED-PASSWORD
+    <pre><code>ssh __USG_USER__@__USG_IP__
+# Passwort: __USG_PASS__
 
 # Firewall-Regeln anzeigen
 sudo iptables -L LAN_IN -n -v --line-numbers
@@ -787,8 +792,8 @@ show interfaces</code></pre>
 
 <section class="card card-private">
     <h3>ESXi7</h3>
-    <pre><code>ssh mpauli@192.168.178.174
-# Passwort: REDACTED-PASSWORD
+    <pre><code>ssh __ESXI_USER__@__ESXI_IP__
+# Passwort: __ESXI_PASS__
 
 # VMs auflisten
 vim-cmd vmsvc/getallvms
@@ -800,13 +805,13 @@ esxcli vm process list</code></pre>
 <section class="card card-private">
     <h3>Switch-Konfiguration (API)</h3>
     <pre><code># Switch Config lesen
-curl -s -m 10 --digest -u "admin:" "http://192.168.178.165/fwd.b"
+curl -s -m 10 --digest -u "admin:" "http://__SWKELLER_IP__/fwd.b"
 
 # VLAN Config lesen
-curl -s -m 10 --digest -u "admin:" "http://192.168.178.165/vlan.b"
+curl -s -m 10 --digest -u "admin:" "http://__SWKELLER_IP__/vlan.b"
 
 # Konfiguration speichern
-curl -s -m 5 --digest -u "admin:" "http://192.168.178.165/!dstore.b"</code></pre>
+curl -s -m 5 --digest -u "admin:" "http://__SWKELLER_IP__/!dstore.b"</code></pre>
 </section>
 
 <section class="card card-private">
@@ -828,10 +833,21 @@ systemctl status socat-unifi dnsmasq-tor iptables-tor tor@default
 iptables -t nat -L PREROUTING -n -v</code></pre>
 </section>
 """
+    content = (content
+        .replace("__CK_IP__", ck["ip"])
+        .replace("__CK_PASS__", ck["ssh_pass"])
+        .replace("__USG_USER__", usg["ssh_user"])
+        .replace("__USG_IP__", usg["ip_lan"])
+        .replace("__USG_PASS__", usg["ssh_pass"])
+        .replace("__ESXI_USER__", esxi["ssh_user"])
+        .replace("__ESXI_IP__", esxi["ip"])
+        .replace("__ESXI_PASS__", esxi["ssh_pass"])
+        .replace("__SWKELLER_IP__", sw_keller["ip"]))
     return page_wrapper("SSH Befehle", content, is_private=True)
 
 
 def gen_mongodb_commands(cfg):
+    ck = cfg["devices"]["ckplus"]
     content = """
 <h2>MongoDB Befehle (CK+)</h2>
 <p>Alle Befehle auf dem CK+ ausfuehren: <code>mongo --port 27117 ace --quiet</code></p>
@@ -844,9 +860,9 @@ mongo --port 27117 ace --quiet
 # Vom NUC aus (Einzeiler via expect):
 expect -c '
   set timeout 30
-  spawn ssh -o StrictHostKeyChecking=no root@10.10.10.10
+  spawn ssh -o StrictHostKeyChecking=no root@__CK_IP__
   expect "Password:"
-  send "REDACTED-PASSWORD\\r"
+  send "__CK_PASS__\\r"
   expect "#"
   send "mongo --port 27117 ace --quiet\\r"
   interact
@@ -945,6 +961,7 @@ db.admin.update(
 )</code></pre>
 </section>
 """
+    content = content.replace("__CK_IP__", ck["ip"]).replace("__CK_PASS__", ck["ssh_pass"])
     return page_wrapper("MongoDB Befehle", content, is_private=True)
 
 
@@ -967,10 +984,11 @@ def generate_public(cfg):
         "troubleshooting.html": gen_troubleshooting(cfg, is_private=False),
     }
 
+    sensitive_patterns = build_sensitive_patterns(cfg)
     for filename, content in pages.items():
-        sanitized = sanitize_public(content)
+        sanitized = sanitize_public(content, cfg)
         # Verify no sensitive data leaked
-        for pattern in SENSITIVE_PATTERNS:
+        for pattern in sensitive_patterns:
             if pattern in sanitized:
                 print(f"  WARNING: Sensitive pattern found in public {filename}: {pattern[:20]}...")
         filepath = PUBLIC_DIR / filename
