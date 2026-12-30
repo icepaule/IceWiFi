@@ -1,5 +1,7 @@
 # IceWiFi
 
+![IceWiFi](docs/social/titel.png)
+
 **Enterprise-grade home network with UniFi, VLAN segmentation, Tor transparent proxy, and Home Assistant integration.**
 
 ## Overview
@@ -9,39 +11,39 @@ IceWiFi is a documented home network project featuring:
 - **VLAN segmentation** for security isolation
 - **Tor transparent proxy** for anonymous browsing
 - **MikroTik SwOS** switches with 10G SFP+ backbone
-- **Sophos XG** firewall integration
+- **pfSense** (virtualisiert) als zweite Firewall und Site-to-Site-VPN
 - **Home Assistant** monitoring and dashboards
 - **MQTT** for IoT device communication
 
 ## Network Architecture
 
-```
-Internet
-  └── Fritz!Box 6591 Cable
-        ├── UniFi Security Gateway (USG 3P)
-        │     └── LAN: Managed WiFi + IoT
-        │           ├── Cloud Key Plus (Controller)
-        │           ├── U6+ AP (1st Floor)
-        │           └── U6+ AP (Basement)
-        │
-        ├── Sophos XG Firewall
-        │     └── Inter-VLAN routing & inspection
-        │
-        └── Home Assistant (NUC)
-              ├── MQTT Broker (Mosquitto)
-              ├── Tor Transparent Proxy
-              ├── SNMP Switch Monitoring
-              └── Network Dashboards
+Stand 2026-12-30. Die Sophos XG wurde durch pfSense ersetzt, der USG 3P durch einen USG-Pro-4.
+
+```mermaid
+flowchart TB
+  NET[Internet] --> FB[Fritz!Box 6591 Cable]
+  FB -->|Transit-VLAN| USG[UniFi USG-Pro-4]
+  USG --> SW[MikroTik Switches, 10G Backbone]
+  SW --> AP[3x UniFi U6+]
+  SW --> PF[pfSense VM]
+  SW --> NUC[Intel NUC: Home Assistant, MQTT, Tor]
+  PF --> MGMT[Management-Netz]
+  PF --> ALEXA[Alexa-VLAN, Default Deny]
+  PF --> VPN[Site-to-Site IPsec]
+  AP --> IOT[IoT-VLAN, isoliert]
+  AP --> TOR[Tor-VLAN]
 ```
 
 ## VLAN Design
 
 | VLAN | Purpose | Description |
 |------|---------|-------------|
-| 11 | Internal | Firewall management network |
-| 12 | IoT/WiFi | UniFi managed devices, IoT |
-| 13 | Tor | Anonymous browsing via transparent proxy |
-| 666 | Internet | WAN/Internet access |
+| 11 | Management | Verwaltung von Servern und Netzgeräten |
+| 12 | IoT | Per Firewall von den internen Netzen getrennt, nur ausgewählte Dienste (MQTT, Syslog) und Internet |
+| 13 | Tor | Transparenter Tor-Proxy |
+| 14 | Alexa | Sprachassistenten, Default Deny mit Allowlist |
+| 15 | Security-Management | Eigenes Netz für die Sicherheitsverwaltung |
+| 666 | Home | Netz an der Fritz!Box |
 
 ## WiFi Networks (SSIDs)
 
@@ -55,7 +57,7 @@ Internet
 - Primary WiFi for all devices (phones, laptops, tablets)
 - Full internet speed via cable modem
 - Standard WPA2 security
-- DHCP via UniFi Security Gateway
+- DHCP via UniFi Gateway
 - Available on all access points
 
 ### Bad!IoT - IoT / Smart Home
@@ -81,14 +83,15 @@ Internet
 | Device | Model | Role |
 |--------|-------|------|
 | Modem/Router | Fritz!Box 6591 Cable | Internet uplink |
-| Gateway | UniFi USG 3P | Security Gateway, DHCP, Firewall |
+| Gateway | UniFi USG-Pro-4 | Security Gateway, DHCP, Firewall |
 | Controller | UniFi Cloud Key Plus | Network management |
 | AP (1F) | UniFi U6+ | WiFi access point |
 | AP (Basement) | UniFi U6+ | WiFi access point |
+| AP (Living room) | UniFi U6+ | WiFi access point |
 | Switch (1F) | MikroTik CSS326-24G-2S+ | 24-port GbE + 2x SFP+ |
 | Switch (Basement) | MikroTik CSS326-24G-2S+ | 24-port GbE + 2x SFP+ |
 | Backbone | MikroTik CRS305-1G-4S+ | 4x SFP+ aggregation |
-| Firewall | Sophos XG | Inter-VLAN security |
+| Firewall | pfSense (VM) | Management- und Alexa-Netz, IPsec |
 
 ### Servers
 | Device | Role |
@@ -151,6 +154,8 @@ MikroTik switches are managed via SwOS web interface and REST API:
 | Switch Configs | SwOS backup export | Manual |
 
 ## Documentation
+
+> Die HTML-Seiten unter `public/` und der Generator `generate.py` beschreiben noch den Aufbau mit Sophos XG und USG 3P (Stand 07/2026). Aktuell ist diese README.
 
 - [Online Documentation](https://www.mpauli.de/icewifi/)
 - `public/` - Public HTML documentation (admin guide, user guide, troubleshooting)
@@ -229,4 +234,4 @@ Marcus Pauli - [mpauli.de](https://www.mpauli.de/icewifi/)
 
 ---
 
-*Built with UniFi, MikroTik SwOS, Sophos XG, Home Assistant, and Tor.*
+*Built with UniFi, MikroTik SwOS, pfSense, Home Assistant, and Tor.*
